@@ -162,6 +162,11 @@ table.ap td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
 .top .sp{flex:1}
 .projsel{font:inherit;font-size:13.5px;font-weight:700;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);max-width:min(420px,60vw)}
 .top .btn{padding:4px 9px}
+.top #gfbtn{background:#fff;color:#232728;border-color:#E1E1E1;padding:4px 10px;font-size:12px}
+.top #gfbtn:hover{border-color:#0BA1E2;color:#0079A3}
+.top #gfbtn.in{color:#2E8B4F;border-color:#2E8B4F}
+body.gf .tabs button[data-tab=pkt],body.gf .tabs button[data-tab=rm],body.gf .tabs button[data-tab=zug],body.gf #projcfg{display:none}
+body.gf .title-banner{background:#2C353D;border-bottom:3px solid #0BA1E2}
 .top a.lnk{color:#0079A3;font-size:12.5px;text-decoration:none;font-weight:600}
 .tabs button .n{display:inline-block;min-width:18px;padding:0 5px;margin-left:5px;border-radius:99px;background:var(--red);color:#fff;font-size:10.5px;line-height:17px;text-align:center}
 .tabs button .n.z{background:rgba(255,255,255,.14);color:var(--nav-ink)}
@@ -267,7 +272,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--green);flex:none;
 </style>
 </head>
 <body>
-<header class="top"><img src="innotech-logo.png" alt="INNOTECH Leipzig GmbH" class="brand-logo"><span class="sp"></span><span class="note" id="stand"></span><a class="lnk" href="https://innotechleipziggmbh.github.io/innotech-protokoll/" target="_blank" rel="noopener">Protokoll ↗</a></header>
+<header class="top"><img src="innotech-logo.png" alt="INNOTECH Leipzig GmbH" class="brand-logo"><span class="sp"></span><span class="note" id="stand"></span><button class="btn" id="gfbtn" type="button" title="Anmeldung der Geschäftsführung">🔒 GF-Anmeldung</button><a class="lnk" href="https://innotechleipziggmbh.github.io/innotech-protokoll/" target="_blank" rel="noopener">Protokoll ↗</a></header>
 <div id="loaderr" class="err" style="display:none;padding:10px 20px"></div>
 <nav class="navbar"><div class="tabs" id="tabs">
   <button data-tab="karte" class="on">Themenlandkarte</button>
@@ -295,6 +300,13 @@ const SB = "https://beszfzvxtfwdzimixdbo.supabase.co";
 const KEY = "sb_publishable_onY7q5GNCGOxkEuzEOySDA_XyIqR6Rw";
 const DEFAULT_PROJ = "proj-rbl-infra";
 let PROJ = DEFAULT_PROJ, ORDNER = null, PROJEKTE = [], ORDNER_LISTE = [], CFG = null, PCOUNT = {};
+// Geschäftsführungs-Bereich: eigene Tabellen gf_tb_* (Datenbankregel: nur angemeldete GF lesen/schreiben).
+// Externe Links (extern.html) lesen nur die Tabelle themen und sehen GF-Themen daher nie.
+const GF_ID = "gf";
+const GF_FELDER = ["Finanzierung und Ausschüttung", "Ablauf GmbH-Übergabe", "Aufteilung Privat"];
+const GF_TABELLEN = { themen: "gf_tb_themen", thema_beteiligte: "gf_tb_beteiligte", thema_ap: "gf_tb_ap", thema_verlauf: "gf_tb_verlauf", thema_zeitstrahl: "gf_tb_zeitstrahl" };
+const GF_FREI = ["kontakte", "kaufland_status"]; // nur lesend genutzte, unkritische Tabellen
+const isGF = () => PROJ === GF_ID;
 const STALE_DAYS = 21;
 const PHASEN = [["idee", "Idee"], ["skizze", "Skizze"], ["beauftragt", "Beauftragt"], ["umsetzung", "Umsetzung"], ["betrieb", "Betrieb"]];
 const FELDER_STANDARD = ["Allgemein"];
@@ -328,12 +340,21 @@ function hdrs(extra) {
   return Object.assign(h, extra || {});
 }
 async function api(path, opt = {}) {
+  if (isGF()) {
+    // Im GF-Bereich alle Themen-Tabellen auf die geschützten gf_tb_* umleiten; alles andere
+    // (Protokolle, ToDos, Rückmeldungen …) gibt es dort nicht - so landet nichts in öffentlichen Tabellen.
+    const m = path.match(/^([a-z_]+)([\s\S]*)$/), nt = m && GF_TABELLEN[m[1]];
+    if (nt) path = nt + m[2];
+    else if (!m || !GF_FREI.includes(m[1])) { if (!opt.method || opt.method === "GET") return []; throw new Error("im GF-Bereich nicht verfügbar"); }
+    if (!session) throw new Error("bitte zuerst als Geschäftsführung anmelden");
+  }
   const r = await fetch(SB + "/rest/v1/" + path, Object.assign({}, opt, { headers: hdrs(opt.headers) }));
   if (!r.ok) { let m = ""; try { m = (await r.json()).message; } catch (e) { } throw new Error(m || ("HTTP " + r.status)); }
   if (r.status === 204) return null;
   const t = await r.text(); return t ? JSON.parse(t) : null;
 }
 async function rpc(name, body) {
+  if (isGF()) throw new Error("im GF-Bereich nicht verfügbar");
   const r = await fetch(SB + "/rest/v1/rpc/" + name, { method: "POST", headers: hdrs(), body: JSON.stringify(body || {}) });
   if (!r.ok) { let m = ""; try { m = (await r.json()).message; } catch (e) { } throw new Error(m || ("HTTP " + r.status)); }
   const t = await r.text(); return t ? JSON.parse(t) : null;
@@ -345,7 +366,7 @@ const S = { themen: [], bet: [], ap: [], verl: [], rm: [], todos: [], proto: [],
 let sel = null, tab = "karte", fKpi = null, fLieg = "alle", zugaenge = null;
 
 const inList = ids => "in.(" + ids.map(encodeURIComponent).join(",") + ")";
-const pname = id => { const p = PROJEKTE.find(x => x.id === id); return p ? p.projekt : id; };
+const pname = id => { if (id === GF_ID) return "Geschäftsführung"; const p = PROJEKTE.find(x => x.id === id); return p ? p.projekt : id; };
 // Projekt-Registry (gleiche Quelle wie das Statusboard), Ordner-Zuordnung und Handlungsfelder
 async function loadProjekte() {
   const [pj, od, cf, tc] = await Promise.all([
@@ -368,13 +389,15 @@ function ordnerAuto(p) {
   return null;
 }
 function applyProjekt() {
-  const c = CFG.find(x => x.projekt_id === PROJ) || null;
-  ORDNER = (c && c.ordner_id) || ordnerAuto(PROJEKTE.find(p => p.id === PROJ));
-  const f = c && Array.isArray(c.felder) && c.felder.length ? c.felder : FELDER_STANDARD;
+  const c = isGF() ? null : (CFG.find(x => x.projekt_id === PROJ) || null);
+  ORDNER = isGF() ? null : ((c && c.ordner_id) || ordnerAuto(PROJEKTE.find(p => p.id === PROJ)));
+  const f = isGF() ? GF_FELDER : (c && Array.isArray(c.felder) && c.felder.length ? c.felder : FELDER_STANDARD);
   FELDER = f.slice();
   document.title = "Themenboard " + pname(PROJ);
+  document.body.classList.toggle("gf", isGF());
+  updateGfBtn();
   const sel = $("#projsel");
-  sel.innerHTML = PROJEKTE.map(p => `<option value="${esc(p.id)}"${p.id === PROJ ? " selected" : ""}>${esc(p.projekt)}${PCOUNT[p.id] ? " (" + PCOUNT[p.id] + ")" : ""}</option>`).join("");
+  sel.innerHTML = (session ? `<option value="${GF_ID}"${isGF() ? " selected" : ""}>🔒 Geschäftsführung</option>` : "") + PROJEKTE.map(p => `<option value="${esc(p.id)}"${p.id === PROJ ? " selected" : ""}>${esc(p.projekt)}${PCOUNT[p.id] ? " (" + PCOUNT[p.id] + ")" : ""}</option>`).join("");
 }
 function wechselProjekt(id) {
   try { localStorage.setItem("themen-proj", id); } catch (e) { }
@@ -382,6 +405,7 @@ function wechselProjekt(id) {
 }
 
 async function loadAll(silent) {
+  if (isGF()) { await ensureSession(); if (!session) { gfAbgelaufen(); return false; } }
   try {
     const t = await api("themen?select=*&order=pos.asc,created_at.asc&projekt_id=eq." + encodeURIComponent(PROJ));
     const ids = (t || []).map(x => x.id), none = Promise.resolve([]);
@@ -682,14 +706,14 @@ function renderAkte() {
     <div class="blk"><h3>Steuerung</h3><div class="row2"><span class="note" style="min-width:110px">Letzte Bewegung</span><b>${stillDays(t) === 0 ? "heute" : "vor " + stillDays(t) + " Tagen"}</b></div>
       <div class="row2" style="margin-top:6px"><span class="note" style="min-width:110px">Wiedervorlage</span><input type="date" data-f="wiedervorlage" value="${esc(t.wiedervorlage || "")}" style="flex:none"></div>
       <div class="acts" style="margin-top:10px">${isOpen(t) ? `<button class="btn sm" data-status="erledigt">Thema erledigt</button><button class="btn sm" data-status="archiv">Archivieren</button>` : `<button class="btn sm pri" data-status="offen">Wieder öffnen</button>`}</div></div>
-    <div class="blk"><h3>Verknüpft</h3>
+    ${isGF() ? `<div class="blk"><h3>Interne Notiz</h3><textarea data-f="interne_notiz" style="min-height:60px">${esc(t.interne_notiz || "")}</textarea><p class="note" style="margin:6px 0 0">🔒 Geschäftsführungs-Thema: nur für angemeldete GF sichtbar, nie in Freigabelinks.</p></div>` : `<div class="blk"><h3>Verknüpft</h3>
       <div style="font-size:12.5px"><b>${pts.length}</b> Protokollpunkt${pts.length === 1 ? "" : "e"} · <b>${tds.length}</b> ToDo${tds.length === 1 ? "" : "s"}</div>
       ${tds.map(x => `<div class="ptr"><label style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" data-todo="${x.id}"${x.status === "erledigt" ? " checked" : ""}><span${x.status === "erledigt" ? ' style="text-decoration:line-through;color:var(--muted)"' : ""}>${esc(x.text)}<small>${esc(x.verantwortlich || "")}${x.termin ? " · " + fmt(x.termin) : ""}</small></span></label></div>`).join("")}
       <div class="row2" style="margin-top:8px"><input id="td-t" placeholder="ToDo zu diesem Thema anlegen"><button class="btn sm pri" data-todoadd="1">+ ToDo</button></div></div>
     <div class="blk"><h3>Freigabe für Externe</h3>
       <div class="tg"><span>Im Freigabelink sichtbar</span><button class="sw${t.extern_sichtbar ? " on" : ""}" data-extern="1" aria-label="Freigabe umschalten"></button></div>
       <p class="note" style="margin:8px 0 0">${t.extern_sichtbar ? "Sichtbar für Kümmerer, Beteiligte und die Person beim nächsten Schritt, sofern sie einen Zugang hat." + (sichtbar ? (sichtbar.length ? " Aktuell: " + esc(sichtbar.join(", ")) + "." : " Aktuell hat dazu niemand einen aktiven Zugang.") : "") : "Nicht freigegeben. Externe sehen dieses Thema nicht."} Budgets und interne Notizen bleiben immer ausgeblendet.</p>
-      <label class="lbl">Interne Notiz (nie extern)</label><textarea data-f="interne_notiz" style="min-height:44px">${esc(t.interne_notiz || "")}</textarea></div>
+      <label class="lbl">Interne Notiz (nie extern)</label><textarea data-f="interne_notiz" style="min-height:44px">${esc(t.interne_notiz || "")}</textarea></div>`}
   </div></div>`;
 }
 
@@ -907,6 +931,30 @@ async function login(email, pw) {
   if (!r.ok) throw new Error("Anmeldung fehlgeschlagen: falsche E-Mail oder falsches Passwort.");
   saveSession(await r.json());
 }
+// ---------- GF-Anmeldung (Kopfleiste) ----------
+function updateGfBtn() {
+  const b = $("#gfbtn"); if (!b) return;
+  b.textContent = session ? "🔒 " + (session.email || "angemeldet") + " · Abmelden" : "🔒 GF-Anmeldung";
+  b.classList.toggle("in", !!session);
+}
+function gfLoginDialog(hinweis) {
+  openModal(`<h3>🔒 Anmeldung Geschäftsführung</h3>${hinweis ? `<p class="note" style="margin:0 0 6px">Der Bereich „Geschäftsführung“ ist nur nach Anmeldung sichtbar.</p>` : ""}
+    <form id="gf-login"><label class="lbl">E-Mail</label><input id="gl-e" type="email" autocomplete="username" style="width:100%" required><label class="lbl">Passwort</label><input id="gl-p" type="password" autocomplete="current-password" style="width:100%" required><div class="err" id="gl-err" style="margin-top:6px"></div><div class="acts" style="margin-top:10px"><button class="btn pri" type="submit">Anmelden</button><button class="btn" type="button" data-m="close">Abbrechen</button></div></form>`);
+}
+function gfAbmelden() { session = null; zugaenge = null; try { sessionStorage.removeItem("themen-session"); } catch (e) { } }
+function gfBtnClick() {
+  if (!session) return gfLoginDialog();
+  if (!confirm("Von der Geschäftsführungs-Anmeldung abmelden?")) return;
+  gfAbmelden();
+  if (isGF()) return wechselProjekt(DEFAULT_PROJ);
+  applyProjekt(); render();
+}
+function gfAbgelaufen() {
+  gfAbmelden();
+  Object.keys(S).forEach(k => S[k] = []); // vertrauliche Daten sofort aus der Ansicht nehmen
+  updateGfBtn();
+  if (!$("#modal").classList.contains("on")) { toast("GF-Anmeldung abgelaufen – bitte neu anmelden.", true); gfLoginDialog(true); }
+}
 async function loadZug() { zugaenge = await api("thema_zugang?select=id,name,firma,aktiv,created_at&order=created_at.desc"); }
 const zugLink = tok => location.href.split("#")[0].split("?")[0].replace(/[^/]*$/, "") + "extern.html#t=" + tok;
 function sichtbareThemen(z) {
@@ -934,6 +982,7 @@ function linkDialog(name, tok) {
 
 // ---------- Rendern und Tabs ----------
 function setTab(t) {
+  if (isGF() && /^(pkt|rm|zug)$/.test(t)) t = "karte";
   tab = t;
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + t));
@@ -1035,7 +1084,7 @@ document.addEventListener("click", e => {
   });
   if ((x = g("data-ztok"))) return guard(async () => { await ensureSession(); const z = zugaenge.find(y => y.id === x.dataset.ztok); const tok = await rpc("thema_zugang_token_neu", { p_id: z.id }); await loadZug(); linkDialog(z.name, tok); });
   if ((x = g("data-zakt"))) return guard(async () => { const [id, v] = x.dataset.zakt.split(":"); await api("thema_zugang?id=eq." + id, { method: "PATCH", body: JSON.stringify({ aktiv: v === "1" }) }); await loadZug(); });
-  if ((x = g("data-zlogout"))) { session = null; zugaenge = null; try { sessionStorage.removeItem("themen-session"); } catch (er) { } return render(); }
+  if ((x = g("data-zlogout"))) { gfAbmelden(); applyProjekt(); return render(); }
 });
 async function markRm(r) { await api("thema_rueckmeldung?id=eq." + r.id, { method: "PATCH", body: JSON.stringify({ bearbeitet: true }) }); r.bearbeitet = true; }
 async function shiftTermin(id, n) {
@@ -1144,9 +1193,14 @@ document.addEventListener("change", e => {
   if (el.dataset && el.dataset.todo) return guard(async () => { const st = el.checked ? "erledigt" : "offen"; await api("projekt_todos?id=eq." + el.dataset.todo, { method: "PATCH", body: JSON.stringify({ status: st }) }); const x = S.todos.find(y => y.id === el.dataset.todo); x.status = st; x.updated_at = new Date().toISOString(); });
 });
 document.addEventListener("submit", async e => {
+  if (e.target.id === "gf-login") {
+    e.preventDefault(); const er = $("#gl-err"); er.textContent = "";
+    try { await login($("#gl-e").value.trim(), $("#gl-p").value); closeModal(); wechselProjekt(GF_ID); } catch (x) { er.textContent = x.message; }
+    return;
+  }
   if (e.target.id !== "zug-login") return;
   e.preventDefault(); const er = $("#zl-err"); er.textContent = "";
-  try { await login($("#zl-e").value.trim(), $("#zl-p").value); zugaenge = null; render(); } catch (x) { er.textContent = x.message; }
+  try { await login($("#zl-e").value.trim(), $("#zl-p").value); zugaenge = null; applyProjekt(); render(); } catch (x) { er.textContent = x.message; }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { if ($("#modal2").classList.contains("on")) closeModal2(); else closeModal(); } if (e.key === "Enter" && e.target.id === "pn-n") { e.preventDefault(); personOk(); } if (e.key === "Enter" && e.target.id && /^m-[stwd]$/.test(e.target.id)) { const b = $("#modal [data-m]:not([data-m=close])"); if (b) b.click(); } });
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
@@ -1163,11 +1217,15 @@ function editing() {
   try {
     await loadProjekte();
     let p = new URLSearchParams(location.search).get("p"); if (!p) { try { p = localStorage.getItem("themen-proj"); } catch (e) { } }
-    PROJ = PROJEKTE.some(x => x.id === p) ? p : DEFAULT_PROJ;
-    try { localStorage.setItem("themen-proj", PROJ); } catch (e) { }
+    if (p === GF_ID && session) await ensureSession();
+    const gfOhneLogin = p === GF_ID && !session;
+    PROJ = (p === GF_ID && session) ? GF_ID : PROJEKTE.some(x => x.id === p) ? p : DEFAULT_PROJ;
+    if (!gfOhneLogin) { try { localStorage.setItem("themen-proj", PROJ); } catch (e) { } }
+    if (gfOhneLogin) setTimeout(() => gfLoginDialog(true), 0);
     applyProjekt();
     $("#projsel").addEventListener("change", e => wechselProjekt(e.target.value));
     $("#projcfg").addEventListener("click", projCfgDialog);
+    $("#gfbtn").addEventListener("click", gfBtnClick);
   } catch (e) { $("#loaderr").textContent = "Projekte konnten nicht geladen werden: " + e.message; $("#loaderr").style.display = "block"; }
   await loadAll();
   if (h && T(h[1])) { sel = h[1]; tab = "akte"; }
