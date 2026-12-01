@@ -51,3 +51,19 @@ do $$ declare t text; begin
 end $$;
 revoke execute on function public.gf_tb_touch() from anon;
 revoke execute on function public.gf_tb_bewegt() from anon;
+
+-- Nachschärfung (01.12.2026, Migrationen „gf_tb_nur_gf_konten“ und „gf_tb_nur_gf_konten_volle_email“):
+-- nicht jedes angemeldete Konto, sondern nur die 5 GF-Konten (per E-Mail) dürfen die gf_tb_* lesen/schreiben.
+-- Kommt ein GF-Konto hinzu oder ändert sich eine Adresse, hier und in der Funktion anpassen.
+create or replace function public.ist_gf_tb() returns boolean language sql stable security definer set search_path = public, auth as $$
+  select exists (select 1 from auth.users u where u.id = auth.uid()
+    and lower(u.email) in (/* die 5 GF-Adressen – stehen nur in der Datenbankfunktion, nicht im Repo */));
+$$;
+revoke all on function public.ist_gf_tb() from public, anon;
+grant execute on function public.ist_gf_tb() to authenticated;
+do $$ declare t text; begin
+  foreach t in array array['gf_tb_themen','gf_tb_beteiligte','gf_tb_ap','gf_tb_verlauf','gf_tb_zeitstrahl'] loop
+    execute format('drop policy if exists %I on public.%I', 'gf_only_' || t, t);
+    execute format('create policy %I on public.%I for all to authenticated using (public.ist_gf_tb()) with check (public.ist_gf_tb())', 'gf_only_' || t, t);
+  end loop;
+end $$;
