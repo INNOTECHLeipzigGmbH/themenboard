@@ -80,6 +80,11 @@ h2{font-size:15px;font-weight:700;color:var(--ink);margin:0 0 4px}
 .feld{margin-bottom:14px}
 .feld-h{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:0 0 6px;display:flex;gap:8px;align-items:center}
 .feld-h i{flex:1;height:1px;background:var(--line)}
+.trow .tend{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.trow .tdel{border:0;background:transparent;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px;opacity:0;transition:opacity .15s}
+.trow:hover .tdel,.trow .tdel:focus{opacity:.55}.trow .tdel:hover{opacity:1;background:var(--brand-soft)}
+@media(hover:none){.trow .tdel{opacity:.55}}
+.btn.del{color:#C0392B;border-color:#E6B7B1;margin-left:auto}.btn.del:hover{background:#C0392B;border-color:#C0392B;color:#fff}
 .trow{display:grid;grid-template-columns:30px minmax(0,2.2fr) 150px minmax(0,2fr) 110px;gap:10px;align-items:center;border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:10px;padding:8px 10px;margin-bottom:6px;cursor:pointer;background:var(--surface)}
 .trow:hover{border-color:var(--brand)}
 .trow.late{border-left-color:var(--red)}
@@ -509,6 +514,23 @@ async function addVerlauf(id, quelle, text, datum) {
   if (r && r[0]) S.verl.unshift(r[0]);
   const t = T(id); if (t) t.letzte_bewegung = new Date().toISOString();
 }
+async function deleteThema(id) {
+  const t = T(id); if (!t) return;
+  const n = apOf(id).length, pts = isGF() ? 0 : protoPoints(id).length;
+  const msg = `Thema „${t.titel}“ endgültig löschen?\n\nArbeitspakete${n ? " (" + n + ")" : ""}, Beteiligte, Verlauf, Zeitstrahl und Rückmeldungen werden mitgelöscht.`
+    + (isGF() ? "" : " Verknüpfte ToDos bleiben erhalten, sind danach aber keinem Thema mehr zugeordnet.")
+    + (pts ? `\n${pts} Protokollpunkt${pts > 1 ? "e verlieren" : " verliert"} die Zuordnung.` : "")
+    + "\n\nDas lässt sich nicht rückgängig machen. Wer das Thema nur abschließen will, nutzt „Archivieren“.";
+  if (!confirm(msg)) return;
+  try {
+    await api("themen?id=eq." + id, { method: "DELETE" });
+    if (sel === id) sel = null;
+    toast("Thema gelöscht.");
+    await loadAll(true);
+  } catch (e) { toast("Löschen fehlgeschlagen: " + e.message, true); }
+  if (tab === "akte" && !sel) return setTab("karte");
+  render();
+}
 async function guard(fn) { try { await fn(); } catch (e) { toast("Speichern fehlgeschlagen: " + e.message, true); await loadAll(true); } render(); }
 
 // ---------- Landkarte ----------
@@ -552,7 +574,7 @@ function trow(t) {
   return `<div class="trow ${late || nk ? "late" : stale ? "stale" : ""}" data-open="${t.id}">
     <span class="prio ${t.prio}">${t.prio}</span>
     <div><div class="tt">${esc(t.titel)}</div><div class="tm">${(t.liegenschaften || []).map(l => `<span class="chip">${esc(l)}</span>`).join("")}${phase}<span>${esc((PHASEN.find(p => p[0] === t.phase) || [0, ""])[1])}</span>${rmc ? `<span class="chip red">${rmc} Rückmeldung${rmc > 1 ? "en" : ""}</span>` : ""}${t.extern_sichtbar ? `<span class="chip violet">extern sichtbar</span>` : ""}</div></div>
-    ${who}${nx}<div>${st}</div></div>`;
+    ${who}${nx}<div class="tend">${st}<button class="tdel" data-tdel="${t.id}" title="Thema löschen" aria-label="Thema löschen">🗑</button></div></div>`;
 }
 
 // ---------- Wochenrunde ----------
@@ -705,7 +727,7 @@ function renderAkte() {
       <p class="note" style="margin:8px 0 0">V = verantwortlich (Kümmerer), M = mitwirkend, I = informiert.</p></div>
     <div class="blk"><h3>Steuerung</h3><div class="row2"><span class="note" style="min-width:110px">Letzte Bewegung</span><b>${stillDays(t) === 0 ? "heute" : "vor " + stillDays(t) + " Tagen"}</b></div>
       <div class="row2" style="margin-top:6px"><span class="note" style="min-width:110px">Wiedervorlage</span><input type="date" data-f="wiedervorlage" value="${esc(t.wiedervorlage || "")}" style="flex:none"></div>
-      <div class="acts" style="margin-top:10px">${isOpen(t) ? `<button class="btn sm" data-status="erledigt">Thema erledigt</button><button class="btn sm" data-status="archiv">Archivieren</button>` : `<button class="btn sm pri" data-status="offen">Wieder öffnen</button>`}</div></div>
+      <div class="acts" style="margin-top:10px">${isOpen(t) ? `<button class="btn sm" data-status="erledigt">Thema erledigt</button><button class="btn sm" data-status="archiv">Archivieren</button>` : `<button class="btn sm pri" data-status="offen">Wieder öffnen</button>`}<button class="btn sm del" data-tdel="${t.id}">Thema löschen</button></div></div>
     ${isGF() ? `<div class="blk"><h3>Interne Notiz</h3><textarea data-f="interne_notiz" style="min-height:60px">${esc(t.interne_notiz || "")}</textarea><p class="note" style="margin:6px 0 0">🔒 Geschäftsführungs-Thema: nur für angemeldete GF sichtbar, nie in Freigabelinks.</p></div>` : `<div class="blk"><h3>Verknüpft</h3>
       <div style="font-size:12.5px"><b>${pts.length}</b> Protokollpunkt${pts.length === 1 ? "" : "e"} · <b>${tds.length}</b> ToDo${tds.length === 1 ? "" : "s"}</div>
       ${tds.map(x => `<div class="ptr"><label style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" data-todo="${x.id}"${x.status === "erledigt" ? " checked" : ""}><span${x.status === "erledigt" ? ' style="text-decoration:line-through;color:var(--muted)"' : ""}>${esc(x.text)}<small>${esc(x.verantwortlich || "")}${x.termin ? " · " + fmt(x.termin) : ""}</small></span></label></div>`).join("")}
@@ -1000,6 +1022,7 @@ document.addEventListener("click", e => {
   const g = a => e.target.closest("[" + a + "]");
   let x;
   if ((x = g("data-m"))) return modalAct(x);
+  if ((x = g("data-tdel"))) { e.preventDefault(); e.stopPropagation(); return deleteThema(x.dataset.tdel); }
   if ((x = g("data-open"))) { e.preventDefault(); sel = x.dataset.open; editNext = false; return setTab("akte"); }
   if ((x = g("data-tab"))) { e.preventDefault(); return setTab(x.dataset.tab); }
   if ((x = e.target.closest(".kpi")) && x.dataset.k) { fKpi = fKpi === x.dataset.k ? null : x.dataset.k; return render(); }
